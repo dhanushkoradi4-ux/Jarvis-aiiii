@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#06111f">
+  <meta name="description" content="Your personal bilingual JARVIS AI assistant">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <title>JARVIS AI</title>
+  <style>
+    :root { color-scheme: dark; --cyan:#39cfff; --panel:#10263a; --muted:#8da8bf; }
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; background:radial-gradient(circle at 50% 12%,#123858 0,#081827 38%,#040b14 100%); color:#eaf7ff; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+    .app { max-width:760px; margin:auto; min-height:100vh; display:flex; flex-direction:column; padding:18px 14px calc(14px + env(safe-area-inset-bottom)); }
+    header { text-align:center; padding:12px 8px 18px; }
+    .brand { color:var(--cyan); letter-spacing:.25em; font-size:clamp(27px,7vw,38px); font-weight:800; text-shadow:0 0 22px #20aaff77; }
+    .status { color:#72dfff; font-size:11px; letter-spacing:.18em; margin-top:5px; }
+    .orb { width:112px; height:112px; border-radius:50%; margin:18px auto 12px; display:grid; place-items:center; border:2px solid #43cfff; box-shadow:0 0 14px #21baff88,inset 0 0 24px #1b8bc966; background:radial-gradient(circle,#17466a,#071827 68%); }
+    .orb span { font-size:48px; font-weight:800; color:#9beaff; text-shadow:0 0 18px #36cfff; }
+    .tagline { color:var(--muted); font-size:10px; letter-spacing:.13em; }
+    .toolbar { display:flex; gap:9px; justify-content:center; flex-wrap:wrap; margin:6px 0 12px; }
+    button,select { border:1px solid #24516e; background:#102b42; color:#eaf7ff; border-radius:13px; padding:11px 14px; font:inherit; }
+    button { cursor:pointer; }
+    button:focus-visible,select:focus-visible,input:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
+    .active { background:#087eae; border-color:#49d5ff; }
+    #install { display:none; }
+    #chat { flex:1; min-height:230px; max-height:48vh; overflow:auto; padding:8px 2px 14px; }
+    .bubble { max-width:92%; padding:13px 14px; border-radius:15px; margin:9px 0; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .assistant { background:#10263a; border:1px solid #1d6584; margin-right:auto; }
+    .user { background:#143d5b; margin-left:auto; }
+    .who { color:#56d7ff; font-size:10px; font-weight:800; letter-spacing:.13em; margin-bottom:5px; }
+    .composer { display:flex; gap:8px; padding-top:10px; border-top:1px solid #17334a; }
+    input { min-width:0; flex:1; border:1px solid #24516e; background:#10263a; color:white; border-radius:14px; padding:13px; font:inherit; }
+    .mic { min-width:50px; font-size:20px; }
+    .send { min-width:52px; font-size:20px; }
+    .hint { color:var(--muted); font-size:11px; text-align:center; padding:10px 4px 0; }
+    .error { color:#ffc2b8; }
+    @media(min-height:850px) { #chat { max-height:55vh } }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">J.A.R.V.I.S</div>
+    <div class="status" id="status">PERSONAL AI SYSTEM</div>
+    <div class="orb"><span>J</span></div>
+    <div class="tagline">JUST A RATHER VERY INTELLIGENT SYSTEM</div>
+  </header>
+
+  <div class="toolbar">
+    <select id="language" aria-label="Response and voice language">
+      <option value="English">English</option>
+      <option value="Hindi">हिन्दी</option>
+    </select>
+    <button id="install">Install app</button>
+    <button id="clear">Clear chat</button>
+  </div>
+
+  <main id="chat" aria-live="polite"></main>
+
+  <form id="composer" class="composer">
+    <button class="mic" id="mic" type="button" aria-label="Start voice input">🎙</button>
+    <input id="prompt" autocomplete="off" placeholder="Ask JARVIS anything…" maxlength="5000">
+    <button class="send active" type="submit" aria-label="Send message">➤</button>
+  </form>
+  <div class="hint" id="hint">Tap the microphone to speak. JARVIS only listens when you ask.</div>
+</div>
+
+<script>
+const chatEl = document.getElementById("chat");
+const inputEl = document.getElementById("prompt");
+const languageEl = document.getElementById("language");
+const statusEl = document.getElementById("status");
+const micBtn = document.getElementById("mic");
+const hintEl = document.getElementById("hint");
+
+let messages = [];
+let busy = false;
+let recognition = null;
+let listening = false;
+let installPrompt = null;
+
+function addBubble(role, content) {
+  const bubble = document.createElement("div");
+  bubble.className = "bubble " + role;
+  const who = document.createElement("div");
+  who.className = "who";
+  who.textContent = role === "user" ? "YOU" : "JARVIS";
+  const body = document.createElement("div");
+  body.textContent = content;
+  bubble.append(who, body);
+  chatEl.appendChild(bubble);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function render() {
+  chatEl.innerHTML = "";
+  if (!messages.length) {
+    addBubble("assistant", "Hello. I am JARVIS. How may I assist you?");
+    return;
+  }
+  messages.forEach(m => addBubble(m.role, m.content));
+}
+
+function speak(text) {
+  if (!("speechSynthesis" in window)) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  const hindi = languageEl.value === "Hindi";
+  utterance.lang = hindi ? "hi-IN" : "en-IN";
+  utterance.rate = 0.88;
+  utterance.pitch = 0.78;
+  const voices = window.speechSynthesis.getVoices();
+  const preferred = voices.find(v => v.lang.toLowerCase().startsWith(hindi ? "hi" : "en-in"))
+    || voices.find(v => v.lang.toLowerCase().startsWith(hindi ? "hi" : "en"));
+  if (preferred) utterance.voice = preferred;
+  window.speechSynthesis.speak(utterance);
+}
+
+async function sendMessage(text) {
+  const content = (text ?? inputEl.value).trim();
+  if (!content || busy) return;
+  inputEl.value = "";
+  messages.push({ role: "user", content });
+  messages = messages.slice(-20);
+  localStorage.setItem("jarvis-chat", JSON.stringify(messages));
+  render();
+  busy = true;
+  statusEl.textContent = "THINKING…";
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: messages.slice(-12),
+        language: languageEl.value
+      })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Server error");
+    messages.push({ role: "assistant", content: data.reply });
+    messages = messages.slice(-20);
+    localStorage.setItem("jarvis-chat", JSON.stringify(messages));
+    render();
+    speak(data.reply);
+    statusEl.textContent = "SYSTEM ONLINE";
+  } catch (err) {
+    addBubble("assistant", "Connection problem: " + err.message);
+    statusEl.textContent = "CONNECTION ISSUE";
+  } finally {
+    busy = false;
+  }
+}
+
+document.getElementById("composer").addEventListener("submit", e => {
+  e.preventDefault();
+  sendMessage();
+});
+
+document.getElementById("clear").addEventListener("click", () => {
+  if (!confirm("Clear this chat from this device?")) return;
+  messages = [];
+  localStorage.removeItem("jarvis-chat");
+  window.speechSynthesis?.cancel();
+  render();
+});
+
+function stopListening() {
+  if (recognition && listening) recognition.stop();
+  listening = false;
+  micBtn.classList.remove("active");
+  statusEl.textContent = "SYSTEM ONLINE";
+}
+
+micBtn.addEventListener("click", () => {
+  if (listening) { stopListening(); return; }
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    hintEl.textContent = "Voice recognition isn't supported in this browser. Try Chrome on Android, or type your message.";
+    return;
+  }
+  recognition = new SpeechRecognition();
+  recognition.lang = languageEl.value === "Hindi" ? "hi-IN" : "en-IN";
+  recognition.interimResults = false;
+  recognition.continuous = false;
+  recognition.onstart = () => {
+    listening = true;
+    micBtn.classList.add("active");
+    statusEl.textContent = "LISTENING…";
+    hintEl.textContent = "JARVIS is listening. Tap the microphone again to stop.";
+  };
+  recognition.onresult = event => {
+    const transcript = event.results[0][0].transcript;
+    inputEl.value = transcript;
+    stopListening();
+    sendMessage(transcript);
+  };
+  recognition.onerror = event => {
+    stopListening();
+    hintEl.textContent = "Voice input error: " + event.error + ". You can type instead.";
+  };
+  recognition.onend = () => {
+    listening = false;
+    micBtn.classList.remove("active");
+    if (statusEl.textContent === "LISTENING…") statusEl.textContent = "SYSTEM ONLINE";
+  };
+  try { recognition.start(); }
+  catch { hintEl.textContent = "Couldn't start the microphone. Please try again."; }
+});
+
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  installPrompt = event;
+  document.getElementById("install").style.display = "inline-block";
+});
+document.getElementById("install").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+});
+window.addEventListener("appinstalled", () => {
+  document.getElementById("install").style.display = "none";
+  hintEl.textContent = "JARVIS has been installed.";
+});
+
+try {
+  const saved = JSON.parse(localStorage.getItem("jarvis-chat") || "[]");
+  if (Array.isArray(saved)) messages = saved.filter(m =>
+    m && ["user", "assistant"].includes(m.role) && typeof m.content === "string"
+  ).slice(-20);
+} catch { messages = []; }
+render();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+</script>
+</body>
+</html>
